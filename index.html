@@ -1,504 +1,571 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Copy, Save, Upload, Download, RefreshCw, Check, AlertCircle, 
-  Settings, Type, Hash, Megaphone, Zap, LayoutGrid, 
-  Facebook, Instagram, Linkedin, MessageCircle, Pin, Search
-} from 'lucide-react';
-
-// Costante chiave API fornita dall'ambiente
-const apiKey = "";
-
-// --- CONFIGURAZIONE PIATTAFORME E LIMITI ---
-const PLATFORMS = {
-  google: {
-    id: 'google', name: 'Google Ads', icon: <Search className="w-5 h-5" />,
-    assets: {
-      headlines: { name: 'Titoli', limit: 30, type: 'short' },
-      longHeadlines: { name: 'Titoli Lunghi', limit: 90, type: 'long' },
-      descriptions: { name: 'Descrizioni', limit: 90, type: 'long' },
-      callouts: { name: 'Callout', limit: 25, type: 'short' },
-      sitelinks: { name: 'Sitelink (Testo)', limit: 25, type: 'short' }
-    }
-  },
-  meta: {
-    id: 'meta', name: 'Meta (FB/IG)', icon: <Facebook className="w-5 h-5" />,
-    assets: {
-      primaryText: { name: 'Testo Principale', limit: 125, type: 'long' },
-      headlines: { name: 'Titolo', limit: 40, type: 'short' },
-      descriptions: { name: 'Descrizione', limit: 30, type: 'short' }
-    }
-  },
-  linkedin: {
-    id: 'linkedin', name: 'LinkedIn Ads', icon: <Linkedin className="w-5 h-5" />,
-    assets: {
-      introText: { name: 'Testo Introduttivo', limit: 150, type: 'long' },
-      headlines: { name: 'Titolo', limit: 70, type: 'short' },
-      descriptions: { name: 'Descrizione', limit: 100, type: 'long' }
-    }
-  },
-  tiktok: {
-    id: 'tiktok', name: 'TikTok Ads', icon: <MessageCircle className="w-5 h-5" />,
-    assets: {
-      texts: { name: 'Testo Annuncio', limit: 150, type: 'long' }
-    }
-  },
-  pinterest: {
-    id: 'pinterest', name: 'Pinterest Ads', icon: <Pin className="w-5 h-5" />,
-    assets: {
-      titles: { name: 'Titolo', limit: 100, type: 'short' },
-      descriptions: { name: 'Descrizione', limit: 500, type: 'long' }
-    }
-  }
-};
-
-// --- COMPONENTE PRINCIPALE ---
-export default function App() {
-  const [activeTab, setActiveTab] = useState('google');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [copiedId, setCopiedId] = useState(null);
-  const [error, setError] = useState(null);
-  
-  // Stato Input
-  const [inputs, setInputs] = useState({
-    brand: '',
-    keywords: '',
-    tone: 'Persuasivo, Professionale, Urgente',
-    usp: '',
-    variantsCount: 5
-  });
-
-  // Stato Risultati (struttura vuota iniziale)
-  const [results, setResults] = useState(
-    Object.keys(PLATFORMS).reduce((acc, plat) => {
-      acc[plat] = Object.keys(PLATFORMS[plat].assets).reduce((a, asset) => {
-        a[asset] = [];
-        return a;
-      }, {});
-      return acc;
-    }, {})
-  );
-
-  const fileInputRef = useRef(null);
-
-  // --- FUNZIONI DI UTILITA' ---
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setInputs(prev => ({ ...prev, [name]: value }));
-  };
-
-  const copyToClipboard = (text, id) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 2000);
-    }).catch(() => {
-      // Fallback
-      const textArea = document.createElement("textarea");
-      textArea.value = text;
-      document.body.appendChild(textArea);
-      textArea.select();
-      try {
-        document.execCommand('copy');
-        setCopiedId(id);
-        setTimeout(() => setCopiedId(null), 2000);
-      } catch (err) {
-        console.error('Fallback: Oops, unable to copy', err);
-      }
-      document.body.removeChild(textArea);
-    });
-  };
-
-  // --- LOGICA CHIAMATA API GEMINI ---
-  const generateCopy = async () => {
-    if (!inputs.brand || !inputs.keywords) {
-      setError("Compila almeno Brand e Parole Chiave.");
-      return;
-    }
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OmniAd Copywriter AI</title>
     
-    setIsGenerating(true);
-    setError(null);
-
-    const prompt = `
-      Sei un esperto copywriter per performance marketing.
-      Genera copy per annunci pubblicitari basati su queste informazioni:
-      - Brand: ${inputs.brand}
-      - Parole Chiave (DEVI includerle organicamente): ${inputs.keywords}
-      - Tono di voce: ${inputs.tone}
-      - Punti di forza (USP): ${inputs.usp}
-
-      REGOLE STRINGENTI:
-      1. RISPETTA ASSOLUTAMENTE i limiti di caratteri (spazi inclusi).
-      2. Le parole chiave devono essere presenti.
-      3. Nessun hashtag a meno che non sia sensato per TikTok.
-      4. Restituisci SOLO un oggetto JSON valido. Nessun markdown, nessun backtick.
-
-      STRUTTURA JSON RICHIESTA (genera ${inputs.variantsCount} varianti per ogni array):
-      {
-        "google": {
-          "headlines": ["(max 30 car)", ...],
-          "longHeadlines": ["(max 90 car)", ...],
-          "descriptions": ["(max 90 car)", ...],
-          "callouts": ["(max 25 car)", ...],
-          "sitelinks": ["(max 25 car)", ...]
-        },
-        "meta": {
-          "primaryText": ["(max 125 car)", ...],
-          "headlines": ["(max 40 car)", ...],
-          "descriptions": ["(max 30 car)", ...]
-        },
-        "linkedin": {
-          "introText": ["(max 150 car)", ...],
-          "headlines": ["(max 70 car)", ...],
-          "descriptions": ["(max 100 car)", ...]
-        },
-        "tiktok": {
-          "texts": ["(max 150 car)", ...]
-        },
-        "pinterest": {
-          "titles": ["(max 100 car)", ...],
-          "descriptions": ["(max 500 car)", ...]
-        }
-      }
-    `;
-
-    const systemInstruction = "Sei un AI che restituisce ESCLUSIVAMENTE JSON formattato correttamente. Rispetta rigorosamente i limiti di lunghezza del testo richiesti.";
-
-    try {
-      let responseText = await callGeminiAPI(prompt, systemInstruction);
-      
-      // Pulizia della stringa JSON da eventuali blocchi markdown
-      responseText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
-      
-      const newResults = JSON.parse(responseText);
-
-      // Aggiungi i nuovi risultati a quelli esistenti (generazione infinita/accumulativa)
-      setResults(prev => {
-        const updated = { ...prev };
-        Object.keys(newResults).forEach(plat => {
-          if(!updated[plat]) updated[plat] = {};
-          Object.keys(newResults[plat]).forEach(asset => {
-            if(!updated[plat][asset]) updated[plat][asset] = [];
-            updated[plat][asset] = [...updated[plat][asset], ...newResults[plat][asset]];
-          });
-        });
-        return updated;
-      });
-
-    } catch (err) {
-      console.error(err);
-      setError("Errore durante la generazione. Riprova. " + err.message);
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const callGeminiAPI = async (prompt, systemInstruction, retries = 5) => {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
     
-    const payload = {
-      contents: [{ parts: [{ text: prompt }] }],
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      generationConfig: { 
-        responseMimeType: "application/json" 
-      }
-    };
-
-    for (let i = 0; i < retries; i++) {
-      try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        
-        const data = await response.json();
-        return data.candidates[0].content.parts[0].text;
-      } catch (err) {
-        if (i === retries - 1) throw err;
-        await new Promise(r => setTimeout(r, Math.pow(2, i) * 1000));
-      }
-    }
-  };
-
-  // --- FUNZIONI DI SALVATAGGIO E IMPORT/EXPORT ---
-  const saveStateToJson = () => {
-    const dataStr = JSON.stringify({ inputs, results }, null, 2);
-    const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
-    const exportFileDefaultName = `omniad-project-${new Date().getTime()}.json`;
+    <!-- Lucide Icons via CDN -->
+    <script src="https://unpkg.com/lucide@latest"></script>
     
-    let linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', exportFileDefaultName);
-    linkElement.click();
-  };
-
-  const loadStateFromJson = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const data = JSON.parse(event.target.result);
-        if (data.inputs) setInputs(data.inputs);
-        if (data.results) setResults(data.results);
-      } catch (err) {
-        setError("File JSON non valido.");
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const exportToCSV = () => {
-    // Genera un CSV generico ma strutturato per poter essere copiato facilmente
-    let csvContent = "data:text/csv;charset=utf-8,";
-    csvContent += "Piattaforma,Tipo Asset,Testo,Lunghezza,Entro i limiti\n";
-
-    Object.keys(results).forEach(plat => {
-      Object.keys(results[plat]).forEach(assetType => {
-        const limit = PLATFORMS[plat].assets[assetType]?.limit || 999;
-        results[plat][assetType].forEach(text => {
-          const cleanText = text.replace(/"/g, '""'); // Escape quotes for CSV
-          const length = text.length;
-          const isValid = length <= limit ? 'SI' : 'NO';
-          csvContent += `"${PLATFORMS[plat].name}","${PLATFORMS[plat].assets[assetType]?.name || assetType}","${cleanText}",${length},${isValid}\n`;
-        });
-      });
-    });
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `omniad-export-${new Date().getTime()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  // --- COMPONENTI UI MINORI ---
-  const getProgressColor = (length, limit) => {
-    if (length > limit) return 'bg-red-500';
-    if (length > limit * 0.9) return 'bg-yellow-500';
-    return 'bg-emerald-500';
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-indigo-500/30 overflow-x-hidden w-full">
-      
-      {/* HEADER NAVBAR */}
-      <nav className="sticky top-0 z-50 border-b border-slate-800 bg-slate-950/80 backdrop-blur-xl w-full">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
-              <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-            </div>
-            <h1 className="text-lg sm:text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-purple-400 truncate">
-              OmniAd AI
-            </h1>
-          </div>
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <button onClick={() => fileInputRef.current.click()} className="p-1.5 sm:p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors tooltip shrink-0" title="Carica JSON">
-              <Upload className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
-            <input type="file" ref={fileInputRef} onChange={loadStateFromJson} accept=".json" className="hidden" />
-            <button onClick={saveStateToJson} className="p-1.5 sm:p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors tooltip shrink-0" title="Salva JSON">
-              <Save className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
-            <button onClick={exportToCSV} className="ml-1 sm:ml-2 flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-medium rounded-lg transition-colors border border-slate-700 shrink-0">
-              <Download className="w-4 h-4" /> <span className="hidden sm:inline">Esporta CSV</span>
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      <div className="max-w-7xl mx-auto px-4 py-4 sm:py-6 grid lg:grid-cols-12 gap-6 lg:gap-8 w-full">
-        
-        {/* SIDEBAR INPUT */}
-        <div className="lg:col-span-4 space-y-6 w-full">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl w-full">
-            <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <Settings className="w-5 h-5 text-indigo-400" /> Parametri Campagna
-            </h2>
-            
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Nome Brand</label>
-                <div className="relative">
-                  <Type className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
-                  <input type="text" name="brand" value={inputs.brand} onChange={handleInputChange} 
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600"
-                    placeholder="Es. Nike, Apple..." />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Parole Chiave <span className="text-red-400">*</span></label>
-                <div className="relative">
-                  <Hash className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
-                  <textarea name="keywords" value={inputs.keywords} onChange={handleInputChange} rows="2"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600 resize-none"
-                    placeholder="Es. scarpe running, offerta estiva, sconto 20%" />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Tono di Voce</label>
-                <div className="relative">
-                  <MessageCircle className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
-                  <input type="text" name="tone" value={inputs.tone} onChange={handleInputChange} 
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600"
-                    placeholder="Persuasivo, divertente..." />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Punti di Forza / Offerta</label>
-                <div className="relative">
-                  <Megaphone className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
-                  <textarea name="usp" value={inputs.usp} onChange={handleInputChange} rows="3"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600 resize-none"
-                    placeholder="Spedizione gratis, reso in 30 gg, qualità premium..." />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Numero di Varianti</label>
-                <div className="relative">
-                  <LayoutGrid className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
-                  <input type="number" name="variantsCount" min="1" max="20" value={inputs.variantsCount} onChange={handleInputChange} 
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600" />
-                </div>
-              </div>
-
-              {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-2 text-red-400 text-sm">
-                  <AlertCircle className="w-5 h-5 shrink-0" />
-                  <p className="break-words w-full">{error}</p>
-                </div>
-              )}
-
-              <button 
-                onClick={generateCopy} 
-                disabled={isGenerating}
-                className={`w-full py-3 px-4 rounded-xl font-medium flex items-center justify-center gap-2 transition-all ${
-                  isGenerating 
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed' 
-                    : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40'
-                }`}
-              >
-                {isGenerating ? <RefreshCw className="w-5 h-5 animate-spin shrink-0" /> : <Zap className="w-5 h-5 shrink-0" />}
-                <span className="truncate">{isGenerating ? 'Generazione in corso...' : 'Genera Varianti'}</span>
-              </button>
-            </div>
-          </div>
-          
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 text-sm text-slate-400">
-            <p className="flex items-center gap-2 mb-2"><LayoutGrid className="w-4 h-4 shrink-0"/> <strong>Suggerimento:</strong></p>
-            <p>Premi più volte "Genera" per accumulare nuove varianti di copy senza cancellare quelle precedenti. Usa l'esportazione in CSV per caricarle sui vari Ads Manager.</p>
-          </div>
-        </div>
-
-        {/* MAIN PANEL OUTPUT */}
-        <div className="lg:col-span-8 flex flex-col h-auto lg:h-[calc(100vh-8rem)] w-full min-w-0 pb-10 lg:pb-0">
-          
-          {/* TABS PIATTAFORME */}
-          <div className="flex overflow-x-auto pb-4 gap-2 scrollbar-hide shrink-0 w-full snap-x">
-            {Object.entries(PLATFORMS).map(([key, plat]) => (
-              <button
-                key={key}
-                onClick={() => setActiveTab(key)}
-                className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-3 rounded-xl text-sm sm:text-base font-medium transition-all whitespace-nowrap snap-start ${
-                  activeTab === key 
-                    ? 'bg-indigo-500/10 border-indigo-500/50 text-indigo-400 border' 
-                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800 border'
-                }`}
-              >
-                {plat.icon}
-                {plat.name}
-                <span className="ml-1 sm:ml-2 px-2 py-0.5 rounded-full bg-slate-950 text-xs text-slate-500 border border-slate-800">
-                  {Object.values(results[key]).flat().length}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {/* LISTA ASSET PER PIATTAFORMA */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 flex-1 overflow-y-auto scrollbar-thin shadow-xl w-full">
-            {Object.entries(PLATFORMS[activeTab].assets).map(([assetKey, assetConfig]) => {
-              const items = results[activeTab][assetKey] || [];
-              if (items.length === 0) return null;
-
-              return (
-                <div key={assetKey} className="mb-6 sm:mb-8 last:mb-0 w-full">
-                  <div className="flex items-center justify-between mb-3 sm:mb-4 border-b border-slate-800 pb-2 flex-wrap gap-2">
-                    <h3 className="text-base sm:text-lg font-semibold text-slate-200 capitalize flex items-center gap-2">
-                      {assetConfig.name}
-                      <span className="text-xs font-normal bg-slate-800 px-2 py-0.5 sm:py-1 rounded text-slate-400 whitespace-nowrap">Max {assetConfig.limit} car.</span>
-                    </h3>
-                    <span className="text-xs sm:text-sm text-slate-500 whitespace-nowrap">{items.length} generati</span>
-                  </div>
-                  
-                  <div className={`grid gap-3 w-full ${assetConfig.type === 'short' ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
-                    {items.map((text, index) => {
-                      const id = `${activeTab}-${assetKey}-${index}`;
-                      const isCopied = copiedId === id;
-                      const len = text.length;
-                      const isOverLimit = len > assetConfig.limit;
-
-                      return (
-                        <div key={id} className="group relative bg-slate-950 border border-slate-800 rounded-xl p-4 hover:border-slate-700 transition-all w-full min-w-0">
-                          <p className={`text-slate-300 pr-10 whitespace-pre-wrap break-words text-sm w-full ${isOverLimit ? 'text-red-400' : ''}`} style={{ wordBreak: 'break-word' }}>
-                            {text}
-                          </p>
-                          
-                          {/* Contatore Caratteri e Barra */}
-                          <div className="mt-3 flex items-center justify-between text-xs">
-                            <span className={isOverLimit ? 'text-red-400 font-bold' : 'text-slate-500'}>
-                              {len} / {assetConfig.limit}
-                            </span>
-                            <div className="h-1.5 flex-1 mx-3 bg-slate-800 rounded-full overflow-hidden">
-                              <div 
-                                className={`h-full rounded-full transition-all ${getProgressColor(len, assetConfig.limit)}`}
-                                style={{ width: `${Math.min((len / assetConfig.limit) * 100, 100)}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Pulsante Copia */}
-                          <button
-                            onClick={() => copyToClipboard(text, id)}
-                            className="absolute top-3 right-3 p-2 rounded-lg bg-slate-800 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-slate-700 hover:text-white"
-                          >
-                            {isCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-            
-            {/* Stato vuoto */}
-            {Object.values(results[activeTab]).flat().length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-4 opacity-50">
-                {PLATFORMS[activeTab].icon}
-                <p>Compila i campi a sinistra e clicca su "Genera Varianti" per creare annunci per {PLATFORMS[activeTab].name}</p>
-              </div>
-            )}
-          </div>
-
-        </div>
-      </div>
-      
-      {/* CSS CUSTOM per le scrollbar */}
-      <style dangerouslySetInnerHTML={{__html: `
+    <style>
+        /* Custom Scrollbar Styles */
         .scrollbar-hide::-webkit-scrollbar { display: none; }
         .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
         .scrollbar-thin::-webkit-scrollbar { width: 6px; }
         .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
         .scrollbar-thin::-webkit-scrollbar-thumb { background-color: #334155; border-radius: 20px; }
-      `}} />
+        
+        body { 
+            background-color: #020617; /* slate-950 */
+            color: #e2e8f0; /* slate-200 */
+        }
+    </style>
+</head>
+<body class="selection:bg-indigo-500/30 overflow-x-hidden w-full font-sans min-h-screen flex flex-col">
+
+    <!-- HEADER NAVBAR -->
+    <nav class="sticky top-0 z-50 border-b border-slate-800 bg-slate-950/80 backdrop-blur-xl w-full">
+        <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+                    <i data-lucide="zap" class="w-4 h-4 sm:w-5 sm:h-5 text-white"></i>
+                </div>
+                <h1 class="text-lg sm:text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-purple-400 truncate">
+                    OmniAd AI
+                </h1>
+            </div>
+            <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+                <button onclick="document.getElementById('fileInput').click()" class="p-1.5 sm:p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors tooltip shrink-0" title="Carica JSON">
+                    <i data-lucide="upload" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+                </button>
+                <input type="file" id="fileInput" accept=".json" class="hidden" />
+                <button onclick="saveStateToJson()" class="p-1.5 sm:p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors tooltip shrink-0" title="Salva JSON">
+                    <i data-lucide="save" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+                </button>
+                <button onclick="exportToCSV()" class="ml-1 sm:ml-2 flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-medium rounded-lg transition-colors border border-slate-700 shrink-0">
+                    <i data-lucide="download" class="w-4 h-4"></i> <span class="hidden sm:inline">Esporta CSV</span>
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="max-w-7xl mx-auto px-4 py-4 sm:py-6 grid lg:grid-cols-12 gap-6 lg:gap-8 w-full flex-1">
+        
+        <!-- SIDEBAR INPUT -->
+        <div class="lg:col-span-4 space-y-6 w-full">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl w-full">
+                <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <i data-lucide="settings" class="w-5 h-5 text-indigo-400"></i> Parametri Campagna
+                </h2>
+                
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Nome Brand</label>
+                        <div class="relative">
+                            <i data-lucide="type" class="absolute left-3 top-3 w-4 h-4 text-slate-500"></i>
+                            <input type="text" id="inputBrand" class="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600" placeholder="Es. Nike, Apple..." />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Parole Chiave <span class="text-red-400">*</span></label>
+                        <div class="relative">
+                            <i data-lucide="hash" class="absolute left-3 top-3 w-4 h-4 text-slate-500"></i>
+                            <textarea id="inputKeywords" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600 resize-none" placeholder="Es. scarpe running, offerta estiva, sconto 20%"></textarea>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Tono di Voce</label>
+                        <div class="relative">
+                            <i data-lucide="message-circle" class="absolute left-3 top-3 w-4 h-4 text-slate-500"></i>
+                            <input type="text" id="inputTone" value="Persuasivo, Professionale, Urgente" class="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600" />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Punti di Forza / Offerta</label>
+                        <div class="relative">
+                            <i data-lucide="megaphone" class="absolute left-3 top-3 w-4 h-4 text-slate-500"></i>
+                            <textarea id="inputUSP" rows="3" class="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600 resize-none" placeholder="Spedizione gratis, reso in 30 gg..."></textarea>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1 uppercase tracking-wider">Numero di Varianti</label>
+                        <div class="relative">
+                            <i data-lucide="layout-grid" class="absolute left-3 top-3 w-4 h-4 text-slate-500"></i>
+                            <input type="number" id="inputVariants" min="1" max="20" value="5" class="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all placeholder:text-slate-600" />
+                        </div>
+                    </div>
+
+                    <div id="errorBox" class="hidden p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-2 text-red-400 text-sm">
+                        <i data-lucide="alert-circle" class="w-5 h-5 shrink-0"></i>
+                        <p id="errorText" class="break-words w-full"></p>
+                    </div>
+
+                    <button id="generateBtn" onclick="generateCopy()" class="w-full py-3 px-4 rounded-xl font-medium flex items-center justify-center gap-2 transition-all bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40">
+                        <i data-lucide="zap" id="btnIcon" class="w-5 h-5 shrink-0"></i>
+                        <span id="btnText" class="truncate">Genera Varianti</span>
+                    </button>
+                </div>
+            </div>
+            
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 text-sm text-slate-400">
+                <p class="flex items-center gap-2 mb-2"><i data-lucide="layout-grid" class="w-4 h-4 shrink-0"></i> <strong>Suggerimento:</strong></p>
+                <p>Premi più volte "Genera" per accumulare nuove varianti. Usa l'esportazione in CSV per caricarle sui vari Ads Manager.</p>
+            </div>
+        </div>
+
+        <!-- MAIN PANEL OUTPUT -->
+        <div class="lg:col-span-8 flex flex-col h-auto lg:h-[calc(100vh-8rem)] w-full min-w-0 pb-10 lg:pb-0">
+            
+            <!-- TABS PIATTAFORME -->
+            <div id="tabsContainer" class="flex overflow-x-auto pb-4 gap-2 scrollbar-hide shrink-0 w-full snap-x">
+                <!-- Tabs verranno generate da JS -->
+            </div>
+
+            <!-- LISTA ASSET PER PIATTAFORMA -->
+            <div id="resultsContainer" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 flex-1 overflow-y-auto scrollbar-thin shadow-xl w-full">
+                <!-- Risultati verranno generati da JS -->
+            </div>
+
+        </div>
     </div>
-  );
-}
+
+    <!-- MAIN JAVASCRIPT LOGIC -->
+    <script>
+        // Inizializza le icone Lucide
+        lucide.createIcons();
+
+        // --- CONFIGURAZIONE CHIAVE API GEMINI ---
+        // Inserisci la tua chiave API qui dentro per usare il file in locale
+        const apiKey = "";
+
+        // --- CONFIGURAZIONE PIATTAFORME E LIMITI ---
+        const PLATFORMS = {
+            google: {
+                id: 'google', name: 'Google Ads', icon: 'search',
+                assets: {
+                    headlines: { name: 'Titoli', limit: 30, type: 'short' },
+                    longHeadlines: { name: 'Titoli Lunghi', limit: 90, type: 'long' },
+                    descriptions: { name: 'Descrizioni', limit: 90, type: 'long' },
+                    callouts: { name: 'Callout', limit: 25, type: 'short' },
+                    sitelinks: { name: 'Sitelink', limit: 25, type: 'short' }
+                }
+            },
+            meta: {
+                id: 'meta', name: 'Meta (FB/IG)', icon: 'facebook',
+                assets: {
+                    primaryText: { name: 'Testo Principale', limit: 125, type: 'long' },
+                    headlines: { name: 'Titolo', limit: 40, type: 'short' },
+                    descriptions: { name: 'Descrizione', limit: 30, type: 'short' }
+                }
+            },
+            linkedin: {
+                id: 'linkedin', name: 'LinkedIn Ads', icon: 'linkedin',
+                assets: {
+                    introText: { name: 'Testo Introduttivo', limit: 150, type: 'long' },
+                    headlines: { name: 'Titolo', limit: 70, type: 'short' },
+                    descriptions: { name: 'Descrizione', limit: 100, type: 'long' }
+                }
+            },
+            tiktok: {
+                id: 'tiktok', name: 'TikTok Ads', icon: 'message-circle',
+                assets: {
+                    texts: { name: 'Testo Annuncio', limit: 150, type: 'long' }
+                }
+            },
+            pinterest: {
+                id: 'pinterest', name: 'Pinterest Ads', icon: 'pin',
+                assets: {
+                    titles: { name: 'Titolo', limit: 100, type: 'short' },
+                    descriptions: { name: 'Descrizione', limit: 500, type: 'long' }
+                }
+            }
+        };
+
+        // --- STATO APPLICAZIONE ---
+        let activeTab = 'google';
+        let isGenerating = false;
+        
+        // Inizializza la struttura vuota per i risultati
+        let results = {};
+        Object.keys(PLATFORMS).forEach(plat => {
+            results[plat] = {};
+            Object.keys(PLATFORMS[plat].assets).forEach(asset => {
+                results[plat][asset] = [];
+            });
+        });
+
+        // --- FUNZIONI DI UTILITA' ---
+        function showError(msg) {
+            const box = document.getElementById('errorBox');
+            const text = document.getElementById('errorText');
+            if (msg) {
+                text.innerText = msg;
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
+        function getProgressColor(length, limit) {
+            if (length > limit) return 'bg-red-500';
+            if (length > limit * 0.9) return 'bg-yellow-500';
+            return 'bg-emerald-500';
+        }
+
+        function copyToClipboard(text, btnElement) {
+            // Usa il metodo robusto per il Web HTML standard
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                // Feedback visivo
+                const originalHTML = btnElement.innerHTML;
+                btnElement.innerHTML = `<i data-lucide="check" class="w-4 h-4 text-emerald-400"></i>`;
+                lucide.createIcons();
+                setTimeout(() => {
+                    btnElement.innerHTML = originalHTML;
+                    lucide.createIcons();
+                }, 2000);
+            } catch (err) {
+                console.error('Copia fallita', err);
+            }
+            document.body.removeChild(textArea);
+        }
+
+        // --- LOGICA DI RENDERING UI ---
+        function renderTabs() {
+            const container = document.getElementById('tabsContainer');
+            container.innerHTML = '';
+
+            Object.entries(PLATFORMS).forEach(([key, plat]) => {
+                // Conta elementi
+                let count = 0;
+                if(results[key]) {
+                    Object.values(results[key]).forEach(arr => count += arr.length);
+                }
+
+                const isActive = activeTab === key;
+                const btnClass = isActive 
+                    ? 'bg-indigo-500/10 border-indigo-500/50 text-indigo-400 border' 
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800 border';
+
+                const btn = document.createElement('button');
+                btn.className = `flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-3 rounded-xl text-sm sm:text-base font-medium transition-all whitespace-nowrap snap-start ${btnClass}`;
+                btn.onclick = () => { activeTab = key; renderTabs(); renderResults(); };
+                
+                btn.innerHTML = `
+                    <i data-lucide="${plat.icon}" class="w-5 h-5"></i>
+                    ${plat.name}
+                    <span class="ml-1 sm:ml-2 px-2 py-0.5 rounded-full bg-slate-950 text-xs text-slate-500 border border-slate-800">${count}</span>
+                `;
+                container.appendChild(btn);
+            });
+            lucide.createIcons();
+        }
+
+        function renderResults() {
+            const container = document.getElementById('resultsContainer');
+            container.innerHTML = '';
+
+            const platform = PLATFORMS[activeTab];
+            let hasContent = false;
+
+            Object.entries(platform.assets).forEach(([assetKey, assetConfig]) => {
+                const items = results[activeTab][assetKey] || [];
+                if (items.length === 0) return;
+                hasContent = true;
+
+                const section = document.createElement('div');
+                section.className = 'mb-6 sm:mb-8 last:mb-0 w-full';
+                
+                let gridClass = assetConfig.type === 'short' ? 'md:grid-cols-2' : 'grid-cols-1';
+                
+                let html = `
+                    <div class="flex items-center justify-between mb-3 sm:mb-4 border-b border-slate-800 pb-2 flex-wrap gap-2">
+                        <h3 class="text-base sm:text-lg font-semibold text-slate-200 capitalize flex items-center gap-2">
+                            ${assetConfig.name}
+                            <span class="text-xs font-normal bg-slate-800 px-2 py-0.5 sm:py-1 rounded text-slate-400 whitespace-nowrap">Max ${assetConfig.limit} car.</span>
+                        </h3>
+                        <span class="text-xs sm:text-sm text-slate-500 whitespace-nowrap">${items.length} generati</span>
+                    </div>
+                    <div class="grid gap-3 w-full ${gridClass}">
+                `;
+
+                items.forEach((text) => {
+                    const len = text.length;
+                    const isOverLimit = len > assetConfig.limit;
+                    const textClass = isOverLimit ? 'text-red-400' : 'text-slate-300';
+                    const percent = Math.min((len / assetConfig.limit) * 100, 100);
+                    const colorClass = getProgressColor(len, assetConfig.limit);
+
+                    // Escaping del testo per l'inserimento sicuro come attributo stringa
+                    const escapedText = text.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+                    html += `
+                        <div class="group relative bg-slate-950 border border-slate-800 rounded-xl p-4 hover:border-slate-700 transition-all w-full min-w-0">
+                            <p class="${textClass} pr-10 whitespace-pre-wrap break-words text-sm w-full" style="word-break: break-word;">${text}</p>
+                            
+                            <div class="mt-3 flex items-center justify-between text-xs">
+                                <span class="${isOverLimit ? 'text-red-400 font-bold' : 'text-slate-500'}">${len} / ${assetConfig.limit}</span>
+                                <div class="h-1.5 flex-1 mx-3 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full rounded-full transition-all ${colorClass}" style="width: ${percent}%"></div>
+                                </div>
+                            </div>
+
+                            <button onclick="copyToClipboard('${escapedText}', this)" class="absolute top-3 right-3 p-2 rounded-lg bg-slate-800 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-slate-700 hover:text-white">
+                                <i data-lucide="copy" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    `;
+                });
+
+                html += `</div>`;
+                section.innerHTML = html;
+                container.appendChild(section);
+            });
+
+            if (!hasContent) {
+                container.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-slate-500 gap-4 opacity-50 py-20">
+                        <i data-lucide="${platform.icon}" class="w-12 h-12"></i>
+                        <p class="text-center px-4">Compila i campi a sinistra e clicca "Genera Varianti"<br>per creare annunci per ${platform.name}</p>
+                    </div>
+                `;
+            }
+
+            lucide.createIcons();
+        }
+
+        // --- LOGICA CHIAMATA API GEMINI ---
+        async function callGeminiAPI(prompt, systemInstruction, retries = 5) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                generationConfig: { responseMimeType: "application/json" }
+            };
+
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                    
+                    const data = await response.json();
+                    return data.candidates[0].content.parts[0].text;
+                } catch (err) {
+                    if (i === retries - 1) throw err;
+                    // Attesa esponenziale in caso di fallimento
+                    await new Promise(r => setTimeout(r, Math.pow(2, i) * 1000));
+                }
+            }
+        }
+
+        async function generateCopy() {
+            const brand = document.getElementById('inputBrand').value.trim();
+            const keywords = document.getElementById('inputKeywords').value.trim();
+            const tone = document.getElementById('inputTone').value.trim();
+            const usp = document.getElementById('inputUSP').value.trim();
+            const variantsCount = document.getElementById('inputVariants').value || 5;
+
+            if (!brand || !keywords) {
+                showError("Compila almeno il Nome Brand e le Parole Chiave.");
+                return;
+            }
+            
+            showError(null);
+            isGenerating = true;
+            updateBtnState();
+
+            const prompt = `
+                Sei un esperto copywriter per performance marketing.
+                Genera copy per annunci pubblicitari basati su queste informazioni:
+                - Brand: ${brand}
+                - Parole Chiave (DEVI includerle organicamente): ${keywords}
+                - Tono di voce: ${tone}
+                - Punti di forza (USP): ${usp}
+
+                REGOLE STRINGENTI:
+                1. RISPETTA ASSOLUTAMENTE i limiti di caratteri (spazi inclusi).
+                2. Le parole chiave devono essere presenti.
+                3. Nessun hashtag a meno che non sia sensato per TikTok.
+                4. Restituisci SOLO un oggetto JSON valido. Nessun markdown.
+
+                STRUTTURA JSON RICHIESTA (genera ${variantsCount} varianti per ogni array):
+                {
+                    "google": {
+                    "headlines": ["(max 30 car)", ...],
+                    "longHeadlines": ["(max 90 car)", ...],
+                    "descriptions": ["(max 90 car)", ...],
+                    "callouts": ["(max 25 car)", ...],
+                    "sitelinks": ["(max 25 car)", ...]
+                    },
+                    "meta": {
+                    "primaryText": ["(max 125 car)", ...],
+                    "headlines": ["(max 40 car)", ...],
+                    "descriptions": ["(max 30 car)", ...]
+                    },
+                    "linkedin": {
+                    "introText": ["(max 150 car)", ...],
+                    "headlines": ["(max 70 car)", ...],
+                    "descriptions": ["(max 100 car)", ...]
+                    },
+                    "tiktok": {
+                    "texts": ["(max 150 car)", ...]
+                    },
+                    "pinterest": {
+                    "titles": ["(max 100 car)", ...],
+                    "descriptions": ["(max 500 car)", ...]
+                    }
+                }
+            `;
+
+            const systemInstruction = "Sei un AI che restituisce ESCLUSIVAMENTE JSON formattato correttamente. Rispetta rigorosamente i limiti di lunghezza del testo richiesti.";
+
+            try {
+                let responseText = await callGeminiAPI(prompt, systemInstruction);
+                
+                // Pulizia della stringa JSON
+                responseText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
+                const newResults = JSON.parse(responseText);
+
+                // Accumula i risultati
+                Object.keys(newResults).forEach(plat => {
+                    if(!results[plat]) results[plat] = {};
+                    Object.keys(newResults[plat]).forEach(asset => {
+                        if(!results[plat][asset]) results[plat][asset] = [];
+                        results[plat][asset] = [...results[plat][asset], ...newResults[plat][asset]];
+                    });
+                });
+
+                renderTabs();
+                renderResults();
+
+            } catch (err) {
+                console.error(err);
+                let msgError = "Errore durante la generazione. Riprova. " + err.message;
+                if(err.message.includes("key")) msgError = "Errore API Key. Assicurati di aver inserito una chiave valida nel codice.";
+                showError(msgError);
+            } finally {
+                isGenerating = false;
+                updateBtnState();
+            }
+        }
+
+        function updateBtnState() {
+            const btn = document.getElementById('generateBtn');
+            const icon = document.getElementById('btnIcon');
+            const text = document.getElementById('btnText');
+            
+            if (isGenerating) {
+                btn.disabled = true;
+                btn.classList.remove('bg-gradient-to-r', 'from-indigo-600', 'to-purple-600', 'hover:from-indigo-500', 'hover:to-purple-500', 'text-white', 'shadow-lg');
+                btn.classList.add('bg-slate-800', 'text-slate-500', 'cursor-not-allowed');
+                icon.setAttribute('data-lucide', 'refresh-cw');
+                icon.classList.add('animate-spin');
+                text.innerText = 'Generazione in corso...';
+            } else {
+                btn.disabled = false;
+                btn.classList.add('bg-gradient-to-r', 'from-indigo-600', 'to-purple-600', 'hover:from-indigo-500', 'hover:to-purple-500', 'text-white', 'shadow-lg');
+                btn.classList.remove('bg-slate-800', 'text-slate-500', 'cursor-not-allowed');
+                icon.setAttribute('data-lucide', 'zap');
+                icon.classList.remove('animate-spin');
+                text.innerText = 'Genera Varianti';
+            }
+            lucide.createIcons();
+        }
+
+        // --- FUNZIONI DI SALVATAGGIO E IMPORT/EXPORT ---
+        function saveStateToJson() {
+            const inputs = {
+                brand: document.getElementById('inputBrand').value,
+                keywords: document.getElementById('inputKeywords').value,
+                tone: document.getElementById('inputTone').value,
+                usp: document.getElementById('inputUSP').value,
+                variantsCount: document.getElementById('inputVariants').value
+            };
+            
+            const dataStr = JSON.stringify({ inputs, results }, null, 2);
+            const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+            const exportFileDefaultName = `omniad-project-${new Date().getTime()}.json`;
+            
+            let linkElement = document.createElement('a');
+            linkElement.setAttribute('href', dataUri);
+            linkElement.setAttribute('download', exportFileDefaultName);
+            linkElement.click();
+        }
+
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const data = JSON.parse(event.target.result);
+                    if (data.inputs) {
+                        document.getElementById('inputBrand').value = data.inputs.brand || '';
+                        document.getElementById('inputKeywords').value = data.inputs.keywords || '';
+                        document.getElementById('inputTone').value = data.inputs.tone || '';
+                        document.getElementById('inputUSP').value = data.inputs.usp || '';
+                        document.getElementById('inputVariants').value = data.inputs.variantsCount || '5';
+                    }
+                    if (data.results) {
+                        results = data.results;
+                        renderTabs();
+                        renderResults();
+                    }
+                } catch (err) {
+                    showError("File JSON non valido.");
+                }
+            };
+            reader.readAsText(file);
+            e.target.value = ''; // Resetta input file
+        });
+
+        function exportToCSV() {
+            let csvContent = "data:text/csv;charset=utf-8,";
+            csvContent += "Piattaforma,Tipo Asset,Testo,Lunghezza,Entro i limiti\n";
+
+            Object.keys(results).forEach(plat => {
+                Object.keys(results[plat]).forEach(assetType => {
+                    const limit = PLATFORMS[plat].assets[assetType]?.limit || 999;
+                    results[plat][assetType].forEach(text => {
+                        const cleanText = text.replace(/"/g, '""'); // Escape per CSV
+                        const length = text.length;
+                        const isValid = length <= limit ? 'SI' : 'NO';
+                        csvContent += `"${PLATFORMS[plat].name}","${PLATFORMS[plat].assets[assetType]?.name || assetType}","${cleanText}",${length},${isValid}\n`;
+                    });
+                });
+            });
+
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", `omniad-export-${new Date().getTime()}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        // Prima esecuzione (genera layout iniziale)
+        renderTabs();
+        renderResults();
+
+    </script>
+</body>
+</html>
